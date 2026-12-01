@@ -605,6 +605,7 @@
     };
 
     const nombresMeses = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+    const nombresDiasSemana = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
     
     let fechaHoyReal = new Date();
     let mesIndexTrabajo = fechaHoyReal.getMonth(); 
@@ -663,40 +664,46 @@
         guardarDB();
     }
 
+    function formatearFechaCorta(fechaObj, mesBase) {
+        let diaNombre = nombresDiasSemana[fechaObj.getDay()];
+        let diaNum = fechaObj.getDate();
+        if (fechaObj.getMonth() === mesBase) {
+            return `${diaNombre} ${diaNum}`;
+        }
+        return `${diaNombre} ${diaNum} de ${nombresMeses[fechaObj.getMonth()]}`;
+    }
+
+    // Ciclo laboral semanal: Semana 1 arranca en el lunes de la semana donde cae el día 1 del mes
     function obtenerSemanasLaborables(year, month) {
         let semanas = [];
         let numSemana = 1;
-        let d = new Date(year, month, 1);
-        let diaSemana1 = d.getDay();
-        if (diaSemana1 !== 1) {
-            let ajuste = (diaSemana1 === 0) ? -6 : 1 - diaSemana1;
-            d.setDate(d.getDate() + ajuste);
-            if(d.getMonth() !== month && d.getDate() > 20) {
-                d.setDate(d.getDate() + 7);
-            }
-        }
+        let primerDia = new Date(year, month, 1);
+        let diaSemana1 = primerDia.getDay(); // 0=Dom, 1=Lun, 2=Mar, ..., 6=Sab
 
-        while (d.getMonth() === month || (numSemana <= 5 && d.getMonth() === month + 1 && d.getDate() <= 7)) {
-            let inicioSemanaDate = new Date(d);
-            let finSemanaDate = new Date(d);
-            finSemanaDate.setDate(finSemanaDate.getDate() + 4);
+        let offsetLunes = (diaSemana1 === 0) ? -6 : 1 - diaSemana1;
+        let inicioActual = new Date(year, month, 1 + offsetLunes);
+        let finActual = new Date(inicioActual.getFullYear(), inicioActual.getMonth(), inicioActual.getDate() + 4);
 
-            let limiteTimestamp = new Date(finSemanaDate.getFullYear(), finSemanaDate.getMonth(), finSemanaDate.getDate(), 23, 59, 59).getTime();
+        while (finActual.getMonth() === month || (inicioActual.getMonth() === month && numSemana <= 5)) {
+            let inicioSemanaDate = new Date(inicioActual.getFullYear(), inicioActual.getMonth(), inicioActual.getDate(), 0, 0, 0);
+            let finSemanaDate = new Date(finActual.getFullYear(), finActual.getMonth(), finActual.getDate(), 23, 59, 59);
 
-            let textoRango = (inicioSemanaDate.getMonth() === finSemanaDate.getMonth()) 
-                ? `Lunes ${inicioSemanaDate.getDate()} al Viernes ${finSemanaDate.getDate()}` 
-                : `Lunes ${inicioSemanaDate.getDate()} de ${nombresMeses[inicioSemanaDate.getMonth()]} al Viernes ${finSemanaDate.getDate()} de ${nombresMeses[finSemanaDate.getMonth()]}`;
+            let textoRango = (inicioSemanaDate.getMonth() === finSemanaDate.getMonth())
+                ? `${nombresDiasSemana[inicioSemanaDate.getDay()]} ${inicioSemanaDate.getDate()} al ${nombresDiasSemana[finSemanaDate.getDay()]} ${finSemanaDate.getDate()}`
+                : `${formatearFechaCorta(inicioSemanaDate, month)} al ${formatearFechaCorta(finSemanaDate, month)}`;
 
             semanas.push({
                 id: `Semana ${numSemana}`,
                 inicioTimestamp: inicioSemanaDate.getTime(),
-                finTimestamp: limiteTimestamp,
+                finTimestamp: finSemanaDate.getTime(),
                 texto: `Semana ${numSemana} (${textoRango})`
             });
 
-            d.setDate(d.getDate() + 7);
+            inicioActual = new Date(inicioActual.getFullYear(), inicioActual.getMonth(), inicioActual.getDate() + 7);
+            finActual = new Date(inicioActual.getFullYear(), inicioActual.getMonth(), inicioActual.getDate() + 4);
             numSemana++;
         }
+
         return semanas;
     }
 
