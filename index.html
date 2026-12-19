@@ -602,7 +602,8 @@
             seguroVida: 46.77, gasolina: 50, salidas: 300, family: 450
         },
         gastosValoresPorMes: {},
-        gastosPagados: {}
+        gastosPagados: {},
+        gastosPagadosPorMes: {}
     };
 
     const nombresMeses = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
@@ -632,7 +633,7 @@
         return db.gastosValoresPorMes[key];
     }
 
-    function obtenerMontoMes(id, anio = mesIndexVisual === mesIndexTrabajo ? anioTrabajo : anioVisual, mesIdx = mesIndexVisual) {
+    function obtenerMontoMes(id, anio = anioVisual, mesIdx = mesIndexVisual) {
         let valoresMes = asegurarValoresMes(anio, mesIdx);
         if (valoresMes[id] !== undefined) return valoresMes[id];
         return db.gastosValores[id] !== undefined ? db.gastosValores[id] : 0;
@@ -644,6 +645,24 @@
         if (anio === anioTrabajo && mesIdx === mesIndexTrabajo) {
             db.gastosValores[id] = monto;
         }
+    }
+
+    function asegurarPagadosMes(anio, mesIdx) {
+        if (!db.gastosPagadosPorMes) db.gastosPagadosPorMes = {};
+        let key = claveMes(anio, mesIdx);
+        if (!db.gastosPagadosPorMes[key]) {
+            let cierre = (db.cierresMensualesDetallados || []).find(c => c.mesIndex === mesIdx && c.anio === anio);
+            db.gastosPagadosPorMes[key] = cierre && cierre.gastosPagados ? { ...cierre.gastosPagados } : {};
+        }
+        return db.gastosPagadosPorMes[key];
+    }
+
+    function obtenerChecksMes(anio, mesIdx) {
+        let cierre = (db.cierresMensualesDetallados || []).find(c => c.mesIndex === mesIdx && c.anio === anio);
+        if (cierre && cierre.gastosPagados) {
+            return { ...cierre.gastosPagados };
+        }
+        return asegurarPagadosMes(anio, mesIdx);
     }
 
     function cargarDB() {
@@ -677,11 +696,27 @@
                 }
                 db.gastosValoresPorMes = parsed.gastosValoresPorMes || {};
                 db.gastosPagados = parsed.gastosPagados || {};
+                db.gastosPagadosPorMes = parsed.gastosPagadosPorMes || {};
 
                 // Migrar valores globales existentes al mes activo si aún no tiene entrada propia
                 let keyTrabajo = claveMes(anioTrabajo, mesIndexTrabajo);
                 if (!db.gastosValoresPorMes[keyTrabajo]) {
                     db.gastosValoresPorMes[keyTrabajo] = { ...db.gastosValores };
+                }
+
+                // Migrar checks históricos a gastosPagadosPorMes
+                db.cierresMensualesDetallados.forEach(c => {
+                    if (typeof c.mesIndex === 'number' && typeof c.anio === 'number' && c.gastosPagados) {
+                        let k = claveMes(c.anio, c.mesIndex);
+                        if (!db.gastosPagadosPorMes[k]) {
+                            db.gastosPagadosPorMes[k] = { ...c.gastosPagados };
+                        }
+                    }
+                });
+
+                // Migrar gastosPagados legacy al mes activo solo si aún no existe mapa para ese mes
+                if (!db.gastosPagadosPorMes[keyTrabajo] && Object.keys(db.gastosPagados).length > 0) {
+                    db.gastosPagadosPorMes[keyTrabajo] = { ...db.gastosPagados };
                 }
             } catch(e) {
                 console.error("Error al cargar base de datos", e);
@@ -690,6 +725,10 @@
     }
 
     function guardarDB() {
+        let keyTrabajo = claveMes(anioTrabajo, mesIndexTrabajo);
+        if (db.gastosPagadosPorMes && db.gastosPagadosPorMes[keyTrabajo]) {
+            db.gastosPagados = { ...db.gastosPagadosPorMes[keyTrabajo] };
+        }
         localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
     }
 
@@ -787,6 +826,7 @@
             anioVisual--;
         }
         asegurarValoresMes(anioVisual, mesIndexVisual, true);
+        asegurarPagadosMes(anioVisual, mesIndexVisual);
         renderizarCalendario();
     }
 
@@ -820,8 +860,7 @@
             grid.appendChild(cell);
         }
 
-        let mesCerradoEnHistorial = db.cierresMensualesDetallados.find(c => c.mesIndex === mesIndexVisual && c.anio === anioVisual);
-        let checksDelMesVisual = mesCerradoEnHistorial ? (mesCerradoEnHistorial.gastosPagados || {}) : db.gastosPagados;
+        let checksDelMesVisual = obtenerChecksMes(anioVisual, mesIndexVisual);
 
         for (let dia = 1; dia <= totalDias; dia++) {
             let cell = document.createElement('div');
@@ -878,7 +917,7 @@
         let lblTitulo = document.getElementById('lblDiaSeleccionado');
 
         let mesCerradoEnHistorial = db.cierresMensualesDetallados.find(c => c.mesIndex === mesIndexVisual && c.anio === anioVisual);
-        let checksDelMesVisual = mesCerradoEnHistorial ? (mesCerradoEnHistorial.gastosPagados || {}) : db.gastosPagados;
+        let checksDelMesVisual = obtenerChecksMes(anioVisual, mesIndexVisual);
         let esMesHistorial = !!mesCerradoEnHistorial;
 
         if (!diaSeleccionadoCalendario) {
@@ -926,7 +965,7 @@
         let gastosVar = db.plantillaGastos.filter(g => (g.diaNum || 0) === 0);
 
         let mesCerradoEnHistorial = db.cierresMensualesDetallados.find(c => c.mesIndex === mesIndexVisual && c.anio === anioVisual);
-        let checksDelMesVisual = mesCerradoEnHistorial ? (mesCerradoEnHistorial.gastosPagados || {}) : db.gastosPagados;
+        let checksDelMesVisual = obtenerChecksMes(anioVisual, mesIndexVisual);
         let esMesHistorial = !!mesCerradoEnHistorial;
 
         if (gastosVar.length === 0) {
@@ -963,7 +1002,11 @@
     function togglePagado(id) {
         let chk = document.getElementById(`chk_${id}`);
         if (chk) {
-            db.gastosPagados[id] = chk.checked;
+            let checksMes = asegurarPagadosMes(anioVisual, mesIndexVisual);
+            checksMes[id] = chk.checked;
+            if (anioVisual === anioTrabajo && mesIndexVisual === mesIndexTrabajo) {
+                db.gastosPagados[id] = chk.checked;
+            }
             guardarDB();
             renderizarCalendario();
         }
@@ -973,8 +1016,7 @@
         let totalGeneral = 0;
         let totalPagadoReal = 0;
 
-        let mesCerradoEnHistorial = db.cierresMensualesDetallados.find(c => c.mesIndex === mesRef && c.anio === anioRef);
-        let checksDelMesVisual = mesCerradoEnHistorial ? (mesCerradoEnHistorial.gastosPagados || {}) : db.gastosPagados;
+        let checksDelMesVisual = obtenerChecksMes(anioRef, mesRef);
 
         db.plantillaGastos.forEach(g => {
             let val = obtenerMontoMes(g.id, anioRef, mesRef);
@@ -1333,6 +1375,9 @@
                 delete db.gastosValoresPorMes[k][id];
             });
             delete db.gastosPagados[id];
+            Object.keys(db.gastosPagadosPorMes || {}).forEach(k => {
+                delete db.gastosPagadosPorMes[k][id];
+            });
             guardarDB();
             renderizarCalendario();
             calcularTotalesGastos(anioVisual, mesIndexVisual);
@@ -1466,6 +1511,7 @@
         let nombreMesCerrado = nombresMeses[mesIndexTrabajo] + " " + anioTrabajo;
         let indexMesCerrado = mesIndexTrabajo;
         let anioCerrado = anioTrabajo;
+        let checksCerrados = { ...obtenerChecksMes(anioCerrado, indexMesCerrado) };
 
         let totalGanadoSemanas = db.semanasMes.reduce((acc, curr) => acc + (curr.ingresoNeto || 0), 0);
         let totalDeudaPagada = db.semanasMes.reduce((acc, curr) => acc + (curr.abono || 0), 0);
@@ -1485,9 +1531,10 @@
             totalDeudaPagada: totalDeudaPagada,
             remanenteSobrante: remanenteSobrante,
             semanasDetalle: [...db.semanasMes],
-            gastosPagados: { ...db.gastosPagados }
+            gastosPagados: checksCerrados
         });
 
+        db.gastosPagadosPorMes[claveMes(anioCerrado, indexMesCerrado)] = checksCerrados;
         db.semanasMes = [];
         db.gastosPagados = {};
         
@@ -1509,6 +1556,7 @@
         mesIndexVisual = mesIndexTrabajo;
         anioVisual = anioTrabajo;
         asegurarValoresMes(anioTrabajo, mesIndexTrabajo, true);
+        asegurarPagadosMes(anioTrabajo, mesIndexTrabajo);
 
         listaSemanasMes = obtenerSemanasLaborables(anioTrabajo, mesIndexTrabajo);
 
@@ -1531,7 +1579,8 @@
         db.cierresMensualesDetallados.pop();
 
         db.semanasMes = Array.isArray(ultimoCierre.semanasDetalle) ? [...ultimoCierre.semanasDetalle] : [];
-        db.gastosPagados = ultimoCierre.gastosPagados ? { ...ultimoCierre.gastosPagados } : {};
+        let checksRestaurados = ultimoCierre.gastosPagados ? { ...ultimoCierre.gastosPagados } : {};
+        db.gastosPagados = checksRestaurados;
 
         if (typeof ultimoCierre.mesIndex === "number" && typeof ultimoCierre.anio === "number") {
             mesIndexTrabajo = ultimoCierre.mesIndex;
@@ -1543,6 +1592,7 @@
                 anioTrabajo--;
             }
         }
+        db.gastosPagadosPorMes[claveMes(anioTrabajo, mesIndexTrabajo)] = checksRestaurados;
 
         mesIndexVisual = mesIndexTrabajo;
         anioVisual = anioTrabajo;
