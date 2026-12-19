@@ -601,6 +601,7 @@
             tcRoja: 402.11, tcGris: 579.45, carro: 447.46, seguroCarro: 106,
             seguroVida: 46.77, gasolina: 50, salidas: 300, family: 450
         },
+        gastosValoresPorMes: {},
         gastosPagados: {}
     };
 
@@ -613,6 +614,37 @@
     let mesIndexVisual = mesIndexTrabajo; 
     let anioVisual = anioTrabajo;
     let diaSeleccionadoCalendario = null;
+
+    function claveMes(anio, mesIdx) {
+        return `${anio}-${mesIdx}`;
+    }
+
+    function asegurarValoresMes(anio, mesIdx, persistir = false) {
+        if (!db.gastosValoresPorMes) db.gastosValoresPorMes = {};
+        let key = claveMes(anio, mesIdx);
+        if (!db.gastosValoresPorMes[key]) {
+            let prevDate = new Date(anio, mesIdx - 1, 1);
+            let prevKey = claveMes(prevDate.getFullYear(), prevDate.getMonth());
+            let base = db.gastosValoresPorMes[prevKey] || db.gastosValores || {};
+            db.gastosValoresPorMes[key] = { ...base };
+            if (persistir) guardarDB();
+        }
+        return db.gastosValoresPorMes[key];
+    }
+
+    function obtenerMontoMes(id, anio = mesIndexVisual === mesIndexTrabajo ? anioTrabajo : anioVisual, mesIdx = mesIndexVisual) {
+        let valoresMes = asegurarValoresMes(anio, mesIdx);
+        if (valoresMes[id] !== undefined) return valoresMes[id];
+        return db.gastosValores[id] !== undefined ? db.gastosValores[id] : 0;
+    }
+
+    function establecerMontoMes(id, monto, anio, mesIdx) {
+        let valoresMes = asegurarValoresMes(anio, mesIdx);
+        valoresMes[id] = monto;
+        if (anio === anioTrabajo && mesIdx === mesIndexTrabajo) {
+            db.gastosValores[id] = monto;
+        }
+    }
 
     function cargarDB() {
         let guardado = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('finanzas_diego_pro_master_v10');
@@ -643,7 +675,14 @@
                 if (parsed.gastosValores) {
                     db.gastosValores = { ...db.gastosValores, ...parsed.gastosValores };
                 }
+                db.gastosValoresPorMes = parsed.gastosValoresPorMes || {};
                 db.gastosPagados = parsed.gastosPagados || {};
+
+                // Migrar valores globales existentes al mes activo si aún no tiene entrada propia
+                let keyTrabajo = claveMes(anioTrabajo, mesIndexTrabajo);
+                if (!db.gastosValoresPorMes[keyTrabajo]) {
+                    db.gastosValoresPorMes[keyTrabajo] = { ...db.gastosValores };
+                }
             } catch(e) {
                 console.error("Error al cargar base de datos", e);
             }
@@ -678,7 +717,7 @@
         let semanas = [];
         let numSemana = 1;
         let primerDia = new Date(year, month, 1);
-        let diaSemana1 = primerDia.getDay(); // 0=Dom, 1=Lun, 2=Mar, ..., 6=Sab
+        let diaSemana1 = primerDia.getDay();
 
         let offsetLunes = (diaSemana1 === 0) ? -6 : 1 - diaSemana1;
         let inicioActual = new Date(year, month, 1 + offsetLunes);
@@ -747,11 +786,13 @@
             mesIndexVisual = 11;
             anioVisual--;
         }
+        asegurarValoresMes(anioVisual, mesIndexVisual, true);
         renderizarCalendario();
     }
 
     function renderizarCalendario() {
         sincronizarFondoArrastre();
+        asegurarValoresMes(anioVisual, mesIndexVisual);
         document.getElementById('calMesAnioTitulo').innerText = `${nombresMeses[mesIndexVisual]} ${anioVisual}`;
         let grid = document.getElementById('calendarGrid');
         grid.innerHTML = "";
@@ -824,7 +865,7 @@
 
         renderizarGastosDiaSeleccionado();
         renderizarGastosVariables();
-        calcularTotalesGastos();
+        calcularTotalesGastos(anioVisual, mesIndexVisual);
     }
 
     function seleccionarDiaCalendario(dia) {
@@ -856,7 +897,7 @@
 
         contenedor.innerHTML = "";
         gastosDelDia.forEach(g => {
-            let monto = db.gastosValores[g.id] !== undefined ? db.gastosValores[g.id] : 0;
+            let monto = obtenerMontoMes(g.id, anioVisual, mesIndexVisual);
             let pagado = !!checksDelMesVisual[g.id];
 
             let div = document.createElement('div');
@@ -895,7 +936,7 @@
 
         contenedor.innerHTML = "";
         gastosVar.forEach(g => {
-            let monto = db.gastosValores[g.id] !== undefined ? db.gastosValores[g.id] : 0;
+            let monto = obtenerMontoMes(g.id, anioVisual, mesIndexVisual);
             let pagado = !!checksDelMesVisual[g.id];
 
             let div = document.createElement('div');
@@ -928,15 +969,15 @@
         }
     }
 
-    function calcularTotalesGastos() {
+    function calcularTotalesGastos(anioRef = anioVisual, mesRef = mesIndexVisual) {
         let totalGeneral = 0;
         let totalPagadoReal = 0;
 
-        let mesCerradoEnHistorial = db.cierresMensualesDetallados.find(c => c.mesIndex === mesIndexVisual && c.anio === anioVisual);
+        let mesCerradoEnHistorial = db.cierresMensualesDetallados.find(c => c.mesIndex === mesRef && c.anio === anioRef);
         let checksDelMesVisual = mesCerradoEnHistorial ? (mesCerradoEnHistorial.gastosPagados || {}) : db.gastosPagados;
 
         db.plantillaGastos.forEach(g => {
-            let val = db.gastosValores[g.id] !== undefined ? db.gastosValores[g.id] : 0;
+            let val = obtenerMontoMes(g.id, anioRef, mesRef);
             let pagado = !!checksDelMesVisual[g.id];
 
             totalGeneral += val;
@@ -1123,7 +1164,7 @@
         cerrarModalAbonoMeta();
         renderizarMetas();
         actualizarTablaSemanas();
-        calcularTotalesGastos();
+        calcularTotalesGastos(anioVisual, mesIndexVisual);
     }
 
     function eliminarAbonoMeta(metaIdx, abonoIdx) {
@@ -1134,7 +1175,7 @@
             abrirModalAbonoMeta(metaIdx);
             renderizarMetas();
             actualizarTablaSemanas();
-            calcularTotalesGastos();
+            calcularTotalesGastos(anioVisual, mesIndexVisual);
         }
     }
 
@@ -1225,7 +1266,7 @@
     }
 
     function abrirModalGasto() {
-        document.getElementById('modalGastoTitulo').innerText = "Nuevo Pago";
+        document.getElementById('modalGastoTitulo').innerText = `Nuevo Pago (${nombresMeses[mesIndexVisual]} ${anioVisual})`;
         document.getElementById('modalGastoIdOriginal').value = "";
         document.getElementById('modalNombre').value = "";
         document.getElementById('modalDiaNum').value = "";
@@ -1236,9 +1277,9 @@
     function abrirModalEditarGasto(id) {
         let g = db.plantillaGastos.find(item => item.id === id);
         if(!g) return;
-        let monto = db.gastosValores[id] || 0;
+        let monto = obtenerMontoMes(id, anioVisual, mesIndexVisual);
 
-        document.getElementById('modalGastoTitulo').innerText = "Editar Pago";
+        document.getElementById('modalGastoTitulo').innerText = `Editar Pago (${nombresMeses[mesIndexVisual]} ${anioVisual})`;
         document.getElementById('modalGastoIdOriginal').value = id;
         document.getElementById('modalNombre').value = g.nombre;
         document.getElementById('modalDiaNum').value = g.diaNum || 0;
@@ -1267,7 +1308,7 @@
                 g.nombre = nombre;
                 g.diaNum = diaNum;
             }
-            db.gastosValores[idOriginal] = monto;
+            establecerMontoMes(idOriginal, monto, anioVisual, mesIndexVisual);
         } else {
             let nuevoId = 'gasto_' + Date.now();
             db.plantillaGastos.push({
@@ -1275,23 +1316,26 @@
                 nombre: nombre,
                 diaNum: diaNum
             });
-            db.gastosValores[nuevoId] = monto;
+            establecerMontoMes(nuevoId, monto, anioVisual, mesIndexVisual);
         }
 
         guardarDB();
         cerrarModalGasto();
         renderizarCalendario();
-        calcularTotalesGastos();
+        calcularTotalesGastos(anioVisual, mesIndexVisual);
     }
 
     function eliminarGasto(id) {
         if(confirm("¿Eliminar este pago?")) {
             db.plantillaGastos = db.plantillaGastos.filter(item => item.id !== id);
             delete db.gastosValores[id];
+            Object.keys(db.gastosValoresPorMes || {}).forEach(k => {
+                delete db.gastosValoresPorMes[k][id];
+            });
             delete db.gastosPagados[id];
             guardarDB();
             renderizarCalendario();
-            calcularTotalesGastos();
+            calcularTotalesGastos(anioVisual, mesIndexVisual);
         }
     }
 
@@ -1313,7 +1357,7 @@
         let ingresoNeto = ingresoBruto - nominaRenta;
         if(ingresoNeto < 0) ingresoNeto = 0;
 
-        let totalGastos = calcularTotalesGastos();
+        let totalGastos = calcularTotalesGastos(anioTrabajo, mesIndexTrabajo);
         let numSemanasMes = listaSemanasMes.length > 0 ? listaSemanasMes.length : 4;
         let gastoSemanalBase = totalGastos / numSemanasMes;
 
@@ -1362,7 +1406,7 @@
         document.getElementById('sinAbonoDeuda').checked = false;
         document.getElementById('abonoSemanalManual').disabled = false;
         seleccionarSemanaAutomatica();
-        calcularTotalesGastos();
+        calcularTotalesGastos(anioVisual, mesIndexVisual);
     }
 
     function editarSemana(index) {
@@ -1384,7 +1428,7 @@
             renderizarMetas();
             actualizarTablaSemanas();
             document.getElementById('resultadoCard').style.display = "none";
-            calcularTotalesGastos();
+            calcularTotalesGastos(anioVisual, mesIndexVisual);
         }
     }
 
@@ -1427,7 +1471,7 @@
         let totalDeudaPagada = db.semanasMes.reduce((acc, curr) => acc + (curr.abono || 0), 0);
         let totalIngresosMes = (db.fondoInicialMes || 0) + totalGanadoSemanas;
         
-        let totalGastosMesGral = calcularTotalesGastos();
+        let totalGastosMesGral = calcularTotalesGastos(anioCerrado, indexMesCerrado);
         let remanenteSobrante = totalIngresosMes - totalGastosMesGral - totalDeudaPagada;
         if(remanenteSobrante < 0) remanenteSobrante = 0;
 
@@ -1464,13 +1508,14 @@
         
         mesIndexVisual = mesIndexTrabajo;
         anioVisual = anioTrabajo;
+        asegurarValoresMes(anioTrabajo, mesIndexTrabajo, true);
 
         listaSemanasMes = obtenerSemanasLaborables(anioTrabajo, mesIndexTrabajo);
 
         inicializarSelectSemanas();
         diaSeleccionadoCalendario = null;
         renderizarCalendario();
-        calcularTotalesGastos();
+        calcularTotalesGastos(anioVisual, mesIndexVisual);
     }
 
     function deshacerUltimoCierre() {
@@ -1510,7 +1555,7 @@
         diaSeleccionadoCalendario = null;
         renderizarMetas();
         renderizarCalendario();
-        calcularTotalesGastos();
+        calcularTotalesGastos(anioVisual, mesIndexVisual);
         actualizarTablaSemanas();
         actualizarHistorialDetallado();
 
@@ -1623,7 +1668,7 @@
             guardarDB();
             actualizarHistorialDetallado();
             renderizarCalendario();
-            calcularTotalesGastos();
+            calcularTotalesGastos(anioVisual, mesIndexVisual);
         }
     }
 
@@ -1691,7 +1736,7 @@
         renderizarMetas();
         inicializarSelectSemanas();
         renderizarCalendario();
-        calcularTotalesGastos();
+        calcularTotalesGastos(anioVisual, mesIndexVisual);
         actualizarTablaSemanas();
         actualizarHistorialDetallado();
     };
